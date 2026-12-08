@@ -27,11 +27,21 @@ HARNESS_CONF=$REPO/crossarm64/makepkg-harness.conf
 group()    { echo "::group::$*"; }
 endgroup() { echo "::endgroup::"; }
 
+# Packages are cached across runs ($PKGCACHE, see crossarm64/20-build-
+# userland.sh) under a key that chains everything staged before them:
+# $CHAIN holds the key of the sysroot as it stands, starting from the
+# toolchain's.  NO_CACHE=true (workflow_dispatch input no_cache) builds
+# and tests everything again.
+PKGCACHE=$STATE/pkgcache
+CHAIN=$RUN/chain.key
+TOOLCHAIN_STAMP=$STATE/toolchain.sha256
+
 # put the sysroot back to what the toolchain stage left: no userland
 restore_sysroot() {
   [[ -f $SNAPSHOT ]] || { echo "no sysroot snapshot at $SNAPSHOT - run the toolchain stage"; exit 1; }
   rm -rf "$SYSROOT"
   bsdtar -xpf "$SNAPSHOT" -C /
+  cat "$TOOLCHAIN_STAMP" > "$CHAIN" 2>/dev/null || echo none > "$CHAIN"
 }
 
 # build recipes into the sysroot with crossarm64/20-build-userland.sh;
@@ -52,6 +62,7 @@ save_stage() {
   bsdtar --zstd -cf "$STAGES/$1.tar.zst.new" -C / "${SYSROOT#/}" &&
     mv -f "$STAGES/$1.tar.zst.new" "$STAGES/$1.tar.zst"
   echo "$GITHUB_SHA ${GITHUB_RUN_ID:-local}" > "$STAGES/$1.info"
+  cp -f "$CHAIN" "$STAGES/$1.key"
   ls -l "$STAGES/$1.tar.zst"
 }
 restore_stage() {
@@ -59,6 +70,7 @@ restore_stage() {
   echo "sysroot from stage '$1' ($(cat "$STAGES/$1.info" 2>/dev/null))"
   rm -rf "$SYSROOT"
   bsdtar -xpf "$STAGES/$1.tar.zst" -C /
+  cat "$STAGES/$1.key" > "$CHAIN" 2>/dev/null || echo "none-$RANDOM" > "$CHAIN"
 }
 
 # $RUN belongs to one workflow run: a re-run of failed jobs (same run id)

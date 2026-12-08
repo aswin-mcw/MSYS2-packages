@@ -84,6 +84,8 @@ tiers)
       --exclude .INSTALL --exclude .CHANGELOG
   done
   echo "staged $(ls "$RUN"/any/*-any.pkg.tar.zst | wc -l) packages"
+  # what follows links against these: fold them into the chain key
+  { cat "$CHAIN"; ls "$RUN"/any; } | sha256sum | cut -d' ' -f1 > "$CHAIN.new" && mv -f "$CHAIN.new" "$CHAIN"
   endgroup
   # Tier 5 (Subversion with the Perl bindings, for git svn) and libpsl
   build_userland "$HARNESS_CONF" apr apr-util serf cyrus-sasl subversion libpsl

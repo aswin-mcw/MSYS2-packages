@@ -9,6 +9,12 @@ name: arm64-selfhosted
 # Builds run in the runner's own x86_64 MSYS2 (emulated), tests run natively
 # in the ARM64 root.  Set up with crossarm64/ci/setup-runner.ps1.
 #
+# Incremental: a package whose recipe and everything built before it are
+# unchanged is taken from C:\ci-state\pkgcache instead of being rebuilt, and a
+# test suite that passed with the same packages, harness and workflow is not
+# run again (crossarm64/ci/passed.sh; its results are restored).  Dispatch
+# with no_cache to build and test everything.
+#
 # Never runs for pull requests: the runner is a real machine and this
 # repository is public.
 
@@ -28,6 +34,12 @@ on:
         default: toolchain
       rebuild_toolchain:
         description: Rebuild the toolchain even if its recipes did not change
+        type: boolean
+        default: false
+      no_cache:
+        description: >-
+          Build every package and run every test suite again, instead of
+          reusing packages and passes of earlier runs with the same inputs
         type: boolean
         default: false
       git_tests:
@@ -59,6 +71,7 @@ env:
   CHERE_INVOKING: '1'
   CI_STATE: /c/ci-state
   STATE_WIN: C:\ci-state
+  NO_CACHE: ${{ inputs.no_cache || 'false' }}
   GFW_RELEASE: ${{ inputs.gfw_release || 'v2.55.0.windows.5' }}
   GFW_TARBALL: ${{ inputs.gfw_tarball || 'Git-2.55.0.5-arm64.tar.bz2' }}
 
@@ -116,10 +129,18 @@ jobs:
         with: { clean: false }
       - name: Free space (at least 35 GB)
         run: bash crossarm64/ci/disk-guard.sh "${{ github.job }}"
+      - name: Passed before with the same inputs?
+        id: u
+        run: bash crossarm64/ci/passed.sh check winsup toolchain "$CI_STATE/run/results/winsup"
       - name: winsup testsuite
+        if: steps.u.outputs.skip != 'true'
         run: bash crossarm64/ci/winsup.sh
       - name: Check
+        if: steps.u.outputs.skip != 'true'
         run: bash crossarm64/ci/check-results.sh winsup "$CI_STATE/run/results/winsup/summary.txt"
+      - name: Record the pass
+        if: steps.u.outputs.skip != 'true'
+        run: bash crossarm64/ci/passed.sh record winsup "$CI_STATE/run/results/winsup"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: winsup-results, path: '${{ env.STATE_WIN }}\run\results\winsup' }
@@ -152,15 +173,23 @@ jobs:
         with: { clean: false }
       - name: Free space (at least 35 GB)
         run: bash crossarm64/ci/disk-guard.sh "${{ github.job }}"
+      - name: Passed before with the same inputs?
+        id: u
+        run: bash crossarm64/ci/passed.sh check bash bash "$CI_STATE/run/results/bash"
       - name: bash testsuite
+        if: steps.u.outputs.skip != 'true'
         shell: powershell
         run: |
           & .\crossarm64\ci\run-in-root.ps1 -Root "$env:STATE_WIN\run\root" `
               -Command 'rm -rf /ci/results/bash; THIS_SH=/usr/bin/bash sh /ci/run-bash-tests.sh /usr/share/bash/tests /ci/results/bash 300'
       - name: Check
+        if: steps.u.outputs.skip != 'true'
         run: |
           mkdir -p "$CI_STATE/run/results"; rm -rf "$CI_STATE/run/results/bash"; cp -a "$CI_STATE/run/root/ci/results/bash" "$CI_STATE/run/results/bash"
           bash crossarm64/ci/check-results.sh bash "$CI_STATE/run/results/bash/summary.txt"
+      - name: Record the pass
+        if: steps.u.outputs.skip != 'true'
+        run: bash crossarm64/ci/passed.sh record bash "$CI_STATE/run/results/bash"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: bash-results, path: '${{ env.STATE_WIN }}\run\results\bash' }
@@ -193,15 +222,23 @@ jobs:
         with: { clean: false }
       - name: Free space (at least 35 GB)
         run: bash crossarm64/ci/disk-guard.sh "${{ github.job }}"
+      - name: Passed before with the same inputs?
+        id: u
+        run: bash crossarm64/ci/passed.sh check ssh ssh "$CI_STATE/run/results/ssh"
       - name: OpenSSH unit + t-exec
+        if: steps.u.outputs.skip != 'true'
         shell: powershell
         run: |
           & .\crossarm64\ci\run-in-root.ps1 -Root "$env:STATE_WIN\run\root" `
               -Command 'rm -rf /ci/results/ssh; bash /ci/run-ssh-tests.sh /build/openssh /ci/results/ssh all 600'
       - name: Check
+        if: steps.u.outputs.skip != 'true'
         run: |
           mkdir -p "$CI_STATE/run/results"; rm -rf "$CI_STATE/run/results/ssh"; cp -a "$CI_STATE/run/root/ci/results/ssh" "$CI_STATE/run/results/ssh"
           bash crossarm64/ci/check-results.sh ssh "$CI_STATE"/run/results/ssh/{unit,t-exec}-summary.txt
+      - name: Record the pass
+        if: steps.u.outputs.skip != 'true'
+        run: bash crossarm64/ci/passed.sh record ssh "$CI_STATE/run/results/ssh"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: ssh-results, path: '${{ env.STATE_WIN }}\run\results\ssh' }
@@ -233,7 +270,11 @@ jobs:
         with: { clean: false }
       - name: Free space (at least 35 GB)
         run: bash crossarm64/ci/disk-guard.sh "${{ github.job }}"
+      - name: Passed before with the same inputs?
+        id: u
+        run: bash crossarm64/ci/passed.sh check git mingit "$CI_STATE/run/results/git" '${{ inputs.git_tests }}'
       - name: git test suite against the MinGit package
+        if: steps.u.outputs.skip != 'true'
         shell: powershell
         run: |
           $out = "$env:STATE_WIN\run\results\git"
@@ -241,7 +282,11 @@ jobs:
           & .\crossarm64\test\run-git-tests-mingit.ps1 -MinGit "$env:STATE_WIN\run\mingit" `
               -GitBuild "$env:STATE_WIN\gitbuild" -Out $out -Jobs 10 -Tests '${{ inputs.git_tests }}'
       - name: Check
+        if: steps.u.outputs.skip != 'true'
         run: bash crossarm64/ci/check-results.sh git "$CI_STATE/run/results/git/summary.txt"
+      - name: Record the pass
+        if: steps.u.outputs.skip != 'true'
+        run: bash crossarm64/ci/passed.sh record git "$CI_STATE/run/results/git"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: git-results, path: "${{ env.STATE_WIN }}\\run\\results\\git\\summary.txt\n${{ env.STATE_WIN }}\\run\\results\\git\\logs" }
@@ -321,20 +366,29 @@ jobs:
         with: { clean: false }
       - name: Free space (at least 35 GB)
         run: bash crossarm64/ci/disk-guard.sh "${{ github.job }}"
+      - name: Passed before with the same inputs?
+        id: u
+        run: bash crossarm64/ci/passed.sh check tiers tiers "$CI_STATE/run/results/tiers" "$GFW_RELEASE"
       - name: Fixtures (x86_64 references; git + git-svn for send-email and svn)
+        if: steps.u.outputs.skip != 'true'
         run: |
           GITTREE='C:\gfw-native\official' GITSRC="$CI_STATE/gitbuild" \
             bash crossarm64/test/gfw-native/fixtures.sh "$CI_STATE/run/gfw-tests"
       - name: Tests in the ARM64 root
+        if: steps.u.outputs.skip != 'true'
         shell: powershell
         run: |
           $repo = (& "$env:STATE_WIN\run\root\usr\bin\cygpath.exe" -u "$PWD")
           & .\crossarm64\ci\run-in-root.ps1 -Root "$env:STATE_WIN\run\root" `
               -Command "export GFW_TESTS=/c/ci-state/run/gfw-tests; rm -rf /ci/results/tiers; bash $repo/crossarm64/test/gfw-native/run-tier-tests.sh /ci/results/tiers"
       - name: Check
+        if: steps.u.outputs.skip != 'true'
         run: |
           mkdir -p "$CI_STATE/run/results"; rm -rf "$CI_STATE/run/results/tiers"; cp -a "$CI_STATE/run/root/ci/results/tiers" "$CI_STATE/run/results/tiers"
           bash crossarm64/ci/check-results.sh tiers "$CI_STATE/run/results/tiers/summary.txt"
+      - name: Record the pass
+        if: steps.u.outputs.skip != 'true'
+        run: bash crossarm64/ci/passed.sh record tiers "$CI_STATE/run/results/tiers"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: tier-results, path: '${{ env.STATE_WIN }}\run\results\tiers' }
@@ -355,16 +409,24 @@ jobs:
         with: { clean: false }
       - name: Free space (at least 35 GB)
         run: bash crossarm64/ci/disk-guard.sh "${{ github.job }}"
+      - name: Passed before with the same inputs?
+        id: u
+        run: bash crossarm64/ci/passed.sh check git-gfw-${{ matrix.tree }} tiers "$CI_STATE/run/gt-${{ matrix.tree }}" "$GFW_RELEASE" '${{ inputs.gfw_git_tests }}'
       # GfW's own CI settings ("win test" in git-for-windows/git main.yml);
       # see crossarm64/test/README-git-tests-gfw.md
       - name: git test suite
+        if: steps.u.outputs.skip != 'true'
         shell: powershell
         run: |
           & .\crossarm64\test\run-git-tests-gfw.ps1 -Tree "C:\gfw-native\${{ matrix.tree }}" `
               -GitBuild "$env:STATE_WIN\gitbuild" -Out "$env:STATE_WIN\run\gt-${{ matrix.tree }}" `
               -Jobs 10 -Tests '${{ inputs.gfw_git_tests }}'
       - name: Known failures
+        if: steps.u.outputs.skip != 'true'
         run: bash crossarm64/ci/check-results.sh git-gfw "$CI_STATE/run/gt-${{ matrix.tree }}/summary.txt"
+      - name: Record the pass
+        if: steps.u.outputs.skip != 'true'
+        run: bash crossarm64/ci/passed.sh record git-gfw-${{ matrix.tree }} "$CI_STATE/run/gt-${{ matrix.tree }}"
       - name: Print test failures
         if: failure()
         run: |

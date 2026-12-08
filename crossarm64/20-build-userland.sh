@@ -75,6 +75,39 @@ for d in "${ORDER[@]}"; do
     bash "$DISK_GUARD" "before $d" || exit 1
   fi
   cd "$REPO/$d" || exit 1
+  # PKGCACHE + CHAIN (CI): packages built by an earlier run from the same
+  # inputs are staged instead of rebuilt.  The key covers the recipe, the
+  # makepkg configuration and $CHAIN, the key of everything staged before
+  # it (starting from the toolchain), so a change rebuilds that recipe and
+  # every recipe after it.
+  key=
+  if [[ -n ${CHAIN:-} ]]; then
+    key=$( { cat "$CHAIN"; echo "$d"; sha256sum < "$CONF";
+             find . \( -path ./src -o -path ./pkg \) -prune -o -type f ! -name '*.pkg.tar.*' ! -name '*.log' -print0 |
+               LC_ALL=C sort -z | xargs -0 -r sha256sum; } | sha256sum | cut -d' ' -f1)
+  fi
+  cached() {   # cached <package file>...: all of them are in the cache under $key
+    local p; [[ -n $key && -n ${PKGCACHE:-} && $# -gt 0 ]] || return 1
+    for p; do [[ -f $PKGCACHE/$d/$key/$(basename "$p") ]] || return 1; done
+  }
+  to_cache() { # to_cache <package file>...
+    [[ -n $key && -n ${PKGCACHE:-} ]] || return 0
+    rm -rf "$PKGCACHE/$d"; mkdir -p "$PKGCACHE/$d/$key"
+    cp -f "$@" "$PKGCACHE/$d/$key/"
+  }
+  chain_on() { [[ -z $key ]] || echo "$key" > "$CHAIN"; }
+  pl=$(makepkg --config "$CONF" --packagelist 2>/dev/null)
+  if cached $pl; then
+    echo "=== $(date +%T) $d: unchanged since an earlier run, staging its cached packages"
+    for p in $pl; do
+      cp -f "$PKGCACHE/$d/$key/$(basename "$p")" "$p"
+      bsdtar -xf "$p" -C "$SYSROOT" --exclude '.PKGINFO' --exclude '.BUILDINFO' \
+        --exclude '.MTREE' --exclude '.INSTALL' --exclude '.CHANGELOG' || { echo "STAGE FAILED: $p"; exit 1; }
+      echo "  staged $(basename "$p")"
+    done
+    chain_on
+    continue
+  fi
   # RESUME=1: a recipe whose packages are already in PKGDEST and newer than
   # every file of the recipe was built by an earlier attempt; stage those
   # packages again instead of rebuilding, so a re-run continues where the
@@ -91,6 +124,8 @@ for d in "${ORDER[@]}"; do
           --exclude '.MTREE' --exclude '.INSTALL' --exclude '.CHANGELOG' || { echo "STAGE FAILED: $p"; exit 1; }
         echo "  staged $(basename "$p")"
       done
+      to_cache $pl
+      chain_on
       continue
     fi
   fi
@@ -151,5 +186,7 @@ for d in "${ORDER[@]}"; do
         { echo "FAILED: $f imports runtime startup symbols: $borrowed (#57)"; exit 1; }
     done
   done
+  to_cache $pl
+  chain_on
 done
 echo "=== $(date +%T) userland done"
