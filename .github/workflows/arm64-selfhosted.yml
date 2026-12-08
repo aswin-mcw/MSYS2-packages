@@ -159,7 +159,7 @@ jobs:
               -Command 'rm -rf /ci/results/bash; THIS_SH=/usr/bin/bash sh /ci/run-bash-tests.sh /usr/share/bash/tests /ci/results/bash 300'
       - name: Check
         run: |
-          rm -rf "$CI_STATE/run/results/bash"; cp -a "$CI_STATE/run/root/ci/results/bash" "$CI_STATE/run/results/bash"
+          mkdir -p "$CI_STATE/run/results"; rm -rf "$CI_STATE/run/results/bash"; cp -a "$CI_STATE/run/root/ci/results/bash" "$CI_STATE/run/results/bash"
           bash crossarm64/ci/check-results.sh bash "$CI_STATE/run/results/bash/summary.txt"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -200,7 +200,7 @@ jobs:
               -Command 'rm -rf /ci/results/ssh; bash /ci/run-ssh-tests.sh /build/openssh /ci/results/ssh all 600'
       - name: Check
         run: |
-          rm -rf "$CI_STATE/run/results/ssh"; cp -a "$CI_STATE/run/root/ci/results/ssh" "$CI_STATE/run/results/ssh"
+          mkdir -p "$CI_STATE/run/results"; rm -rf "$CI_STATE/run/results/ssh"; cp -a "$CI_STATE/run/root/ci/results/ssh" "$CI_STATE/run/results/ssh"
           bash crossarm64/ci/check-results.sh ssh "$CI_STATE"/run/results/ssh/{unit,t-exec}-summary.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -325,7 +325,7 @@ jobs:
               -Command "export GFW_TESTS=/c/ci-state/run/gfw-tests; rm -rf /ci/results/tiers; bash $repo/crossarm64/test/gfw-native/run-tier-tests.sh /ci/results/tiers"
       - name: Check
         run: |
-          rm -rf "$CI_STATE/run/results/tiers"; cp -a "$CI_STATE/run/root/ci/results/tiers" "$CI_STATE/run/results/tiers"
+          mkdir -p "$CI_STATE/run/results"; rm -rf "$CI_STATE/run/results/tiers"; cp -a "$CI_STATE/run/root/ci/results/tiers" "$CI_STATE/run/results/tiers"
           bash crossarm64/ci/check-results.sh tiers "$CI_STATE/run/results/tiers/summary.txt"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
