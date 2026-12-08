@@ -99,6 +99,12 @@ build() {
     # libintl.dll.a that gettext's macros hand it as a "static archive",
     # and libblkid.la fails to link with undefined libintl_gettext.
     _xargs+=(lt_cv_deplibs_check_method=pass_all)
+    # Look for .pc files in the sysroot only.  With the host search path,
+    # liblastlog2's sqlite3 check passes only where the host happens to
+    # have libsqlite-devel installed, and fails everywhere else.
+    export PKG_CONFIG_PATH=
+    export PKG_CONFIG_LIBDIR=/usr/aarch64-pc-cygwin/usr/lib/pkgconfig
+    export PKG_CONFIG_SYSROOT_DIR=/usr/aarch64-pc-cygwin
   fi
 
   local -a extra_config
