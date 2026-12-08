@@ -295,11 +295,19 @@ jobs:
           }
       - name: Ours vs official
         run: bash crossarm64/ci/compare-trees.sh "$CI_STATE/run/smoke-native.summary" "$CI_STATE/run/smoke-official.summary"
+      # upload-artifact finds no common root for files under both
+      # C:\gfw-native and C:\ci-state, so gather them in one folder first.
+      - name: Gather the reports
+        if: ${{ !cancelled() }}
+        run: |
+          a=$CI_STATE/run/artifacts/gfw-trees
+          rm -rf "$a"; mkdir -p "$a"
+          cp -a /c/gfw-native/scan-*.txt /c/gfw-native/deps-missing.txt "$CI_STATE"/run/smoke-* "$a"/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: gfw-trees
-          path: "C:\\gfw-native\\scan-*.txt\nC:\\gfw-native\\deps-missing.txt\n${{ env.STATE_WIN }}\\run\\smoke-*"
+          path: '${{ env.STATE_WIN }}\run\artifacts\gfw-trees'
           if-no-files-found: ignore
 
   tier-tests:
