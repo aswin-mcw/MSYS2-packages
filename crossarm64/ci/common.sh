@@ -49,7 +49,10 @@ restore_sysroot() {
 # (RESUME), and the free space is checked before each recipe
 build_userland() {
   local conf=$1; shift
+  local cache=$PKGCACHE
+  [[ ${NO_CACHE:-false} != true ]] || cache=
   CONF=$conf PKGDEST=$RUN RESUME=1 DISK_GUARD=$REPO/crossarm64/ci/disk-guard.sh \
+    PKGCACHE=$cache CHAIN=$CHAIN \
     bash "$REPO/crossarm64/20-build-userland.sh" "$@"
 }
 
