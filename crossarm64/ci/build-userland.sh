@@ -41,7 +41,7 @@ ssh)
   SAVED=$STATE/openssh-build
   for attempt in 1 2; do
     key=$(cat "$CHAIN")
-    B=$(ls -d "$REPO"/openssh/src/openssh-*/ 2>/dev/null | head -1)
+    B=$(ls -d "$REPO"/openssh/src/openssh-*/ 2>/dev/null | head -1 || true)
     if [[ -f $RUN/logs/openssh.log && -n $B ]]; then
       make -C "$B" regress-binaries regress-unit-binaries > "$RUN/logs/openssh-regress.log" 2>&1 ||
         { tail -30 "$RUN/logs/openssh-regress.log"; exit 1; }
