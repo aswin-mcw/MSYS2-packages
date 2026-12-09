@@ -28,24 +28,44 @@ bash)
   ;;
 ssh)
   group "Start from the bash stage"; restore_stage bash; endgroup
-  # a resumed run may have its openssh package but not its build tree, which
-  # the regress helpers need
-  if ! ls -d "$REPO"/openssh/src/openssh-*/ >/dev/null 2>&1 && [[ ! -d $RUN/openssh-build ]]; then
-    rm -f "$RUN"/userland/openssh-[0-9]*-aarch64.pkg.tar.zst
-  fi
-  build_userland "$PR_CONF" zlib openssl libxcrypt libcbor libfido2 libedit db sqlite heimdal openssh
+  build_userland "$PR_CONF" zlib openssl libxcrypt libcbor libfido2 libedit db sqlite heimdal
+  pre=$(cat "$CHAIN")
+  build_userland "$PR_CONF" openssh
+  # The OpenSSH tests need openssh's build tree with the regress helpers built
+  # in it.  A package staged from the cache or an earlier attempt comes
+  # without one, and a src/ the checkout kept from an older run may not match:
+  # use the tree only when openssh was built in this run (its log is in
+  # $RUN/logs, which a new run starts empty), else the copy saved with the
+  # same key, else build openssh again.
   group "OpenSSH regress helpers"
-  B=$(ls -d "$REPO"/openssh/src/openssh-*/ 2>/dev/null | head -1)
-  if [[ -z $B ]]; then
-    echo "openssh came from an earlier attempt: reusing $RUN/openssh-build"
-  else
-  make -C "$B" regress-binaries regress-unit-binaries > "$RUN/logs/openssh-regress.log" 2>&1 ||
-    { tail -30 "$RUN/logs/openssh-regress.log"; exit 1; }
-  # the sk-dummy provider reads data from msys-2.0.dll without dllimport,
-  # which does not work on ARM64 yet (crossarm64/README.md); disable those tests
-  mv -f "$B/regress/misc/sk-dummy/sk-dummy.so" "$B/regress/misc/sk-dummy/sk-dummy.so.disabled" 2>/dev/null || true
-  rm -rf "$RUN/openssh-build"; cp -a "$B" "$RUN/openssh-build"
-  fi
+  SAVED=$STATE/openssh-build
+  for attempt in 1 2; do
+    key=$(cat "$CHAIN")
+    B=$(ls -d "$REPO"/openssh/src/openssh-*/ 2>/dev/null | head -1)
+    if [[ -f $RUN/logs/openssh.log && -n $B ]]; then
+      make -C "$B" regress-binaries regress-unit-binaries > "$RUN/logs/openssh-regress.log" 2>&1 ||
+        { tail -30 "$RUN/logs/openssh-regress.log"; exit 1; }
+      # the sk-dummy provider reads data from msys-2.0.dll without dllimport,
+      # which does not work on ARM64 yet (crossarm64/README.md); disable those tests
+      mv -f "$B/regress/misc/sk-dummy/sk-dummy.so" "$B/regress/misc/sk-dummy/sk-dummy.so.disabled" 2>/dev/null || true
+      rm -rf "$RUN/openssh-build"; cp -a "$B" "$RUN/openssh-build"
+      rm -rf "$SAVED" "$SAVED.key"; cp -a "$B" "$SAVED" && echo "$key" > "$SAVED.key"
+      echo "regress helpers built; build tree saved for openssh ${key:0:12}"
+      break
+    elif [[ -d $RUN/openssh-build ]]; then
+      echo "reusing $RUN/openssh-build from an earlier attempt of this run"; break
+    elif [[ -d $SAVED && $(cat "$SAVED.key" 2>/dev/null) == "$key" ]]; then
+      cp -a "$SAVED" "$RUN/openssh-build"
+      echo "reusing the build tree saved for openssh ${key:0:12}"; break
+    elif [[ $attempt == 1 ]]; then
+      echo "no build tree for this openssh: building it again"
+      rm -rf "$PKGCACHE/openssh"; rm -f "$RUN"/userland/openssh-[0-9]*-aarch64.pkg.tar.zst
+      echo "$pre" > "$CHAIN"
+      build_userland "$PR_CONF" openssh
+    else
+      echo "openssh was rebuilt but left no build tree"; exit 1
+    fi
+  done
   endgroup
   ;;
 mingit)
