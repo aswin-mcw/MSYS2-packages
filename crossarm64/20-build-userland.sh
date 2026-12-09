@@ -97,6 +97,10 @@ for d in "${ORDER[@]}"; do
   }
   chain_on() { [[ -z $key ]] || echo "$key" > "$CHAIN"; }
   pl=$(makepkg --config "$CONF" --packagelist 2>/dev/null)
+  # Before staging too: the sysroot's runtime and GCC DLLs, fstab and sh.exe
+  # come from here, and a stage whose packages all come from the cache (or
+  # an earlier attempt) builds nothing, so the root lacked cyggcc_s-seh-1.dll.
+  prepare_cfgroot
   if cached $pl; then
     echo "=== $(date +%T) $d: unchanged since an earlier run, staging its cached packages"
     for p in $pl; do
@@ -189,4 +193,5 @@ for d in "${ORDER[@]}"; do
   to_cache $pl
   chain_on
 done
+prepare_cfgroot
 echo "=== $(date +%T) userland done"
