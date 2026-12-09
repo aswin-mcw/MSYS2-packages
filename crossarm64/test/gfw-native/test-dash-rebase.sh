@@ -16,7 +16,7 @@ printf 'for i in 1 2 3; do echo $i; done | wc -l\n' > "$t/s.sh"
 [ "$($B/dash "$t/s.sh" | tr -d ' ')" = 3 ] && ok "dash script + pipe" || ko "dash script + pipe"
 [ "$($B/dash -c 'case abc in a*) echo m;; esac')" = m ] && ok "dash case glob" || ko "dash case glob"
 [ "$($B/dash -c 'trap "echo trapped" EXIT; true')" = trapped ] && ok "dash trap EXIT" || ko "dash trap EXIT"
-[ "$($B/dash -c 'sleep 5 & kill $!; wait $!; echo $?')" = 143 ] && ok "dash kill + wait status" || ko "dash kill + wait status"
+[ "$($B/dash -c 'sleep 5 & sleep 1; kill $!; wait $!; echo $?')" = 143 ] && ok "dash kill + wait status" || ko "dash kill + wait status"
 [ -e $B/ash.exe ] && [ "$($B/ash -c 'echo ash')" = ash ] && ok "ash alias" || ko "ash alias"
 
 # rebase
