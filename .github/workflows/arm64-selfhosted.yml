@@ -21,6 +21,10 @@ name: arm64-selfhosted
 on:
   push:
     branches: [aarch64-arm64-selfhosted-ci, aarch64-gfw-ci]
+  # weekly, on the newest upstream toolchain (GitHub runs schedules only from
+  # the repository's default branch)
+  schedule:
+    - cron: '0 18 * * 5'
   workflow_dispatch:
     inputs:
       start_at:
@@ -32,6 +36,15 @@ on:
         type: choice
         options: [toolchain, bash, ssh, mingit, tiers, gfw-trees, gfw-tests]
         default: toolchain
+      toolchain_upstream:
+        description: >-
+          pinned builds binutils, GCC and mingw-w64 at the commits the recipes
+          pin; latest at the head of upstream's master with our patches on top
+          (crossarm64/ci/toolchain-upstream.sh). The toolchain, and so every
+          package and test after it, is rebuilt only when upstream moved.
+        type: choice
+        options: [pinned, latest]
+        default: pinned
       rebuild_toolchain:
         description: Rebuild the toolchain even if its recipes did not change
         type: boolean
@@ -110,12 +123,13 @@ jobs:
       - name: Toolchain and runtime
         env:
           FORCE_TOOLCHAIN: ${{ inputs.rebuild_toolchain || 'false' }}
+          TOOLCHAIN_UPSTREAM: ${{ github.event_name == 'schedule' && 'latest' || inputs.toolchain_upstream || 'pinned' }}
         run: bash crossarm64/ci/toolchain.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: toolchain
-          path: "${{ env.STATE_WIN }}\\toolchain-pkgs\\*.pkg.tar.zst\n${{ env.STATE_WIN }}\\toolchain-pkgs\\logs"
+          path: "${{ env.STATE_WIN }}\\toolchain-pkgs\\*.pkg.tar.zst\n${{ env.STATE_WIN }}\\toolchain-pkgs\\logs\n${{ env.STATE_WIN }}\\run\\results\\toolchain-upstream"
           if-no-files-found: ignore
 
   winsup:
