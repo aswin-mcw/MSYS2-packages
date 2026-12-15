@@ -115,6 +115,19 @@ message 'Building packages' "${packages[@]}"
 message 'Adding an empty local repository'
 repo-add "$PWD/artifacts/ci.db.tar.gz"
 sed -i '1s|^|[ci]\nServer = file://'"$PWD"'/artifacts/\nSigLevel = Never\n|' /etc/pacman.conf
+
+# Fork testing: CI_SEED_DIR holds the packages of an earlier green run (the
+# cross toolchain and aarch64 builds of the packages below CI_BASE_REF), so
+# only the packages above CI_BASE_REF are built.  The seed toolchain goes into
+# the [ci] repository; the seed aarch64 packages go into the sysroot below.
+declare -a seed_aarch64=()
+if [[ -n ${CI_SEED_DIR:-} && ${#cross_packages[@]} -gt 0 ]]; then
+    seed_dir="$(cygpath -u "${CI_SEED_DIR}")"
+    message 'Seeding from' "${seed_dir}"
+    cp "${seed_dir}"/cross-msysarm64-*-x86_64.pkg.tar.* artifacts/
+    repo-add "$PWD/artifacts/ci.db.tar.gz" "$PWD"/artifacts/cross-msysarm64-*.pkg.tar.*
+    readarray -t seed_aarch64 < <(ls "${seed_dir}"/*-aarch64.pkg.tar.*)
+fi
 pacman -Sy
 
 # Remove git and python
@@ -220,7 +233,17 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
                     --cachedir "${sysroot}/var/cache/pacman/pkg" --arch aarch64
                     --noconfirm --noprogressbar)
 
+    if [[ ${#seed_aarch64[@]} -gt 0 ]]; then
+        "${sysroot_pacman[@]}" -U --noscriptlet --nodeps --nodeps "${seed_aarch64[@]}"             || failure "Seeding ${sysroot} failed"
+    fi
+
     for package in "${cross_packages[@]}"; do
+        # Fork testing: packages that cannot cross-build on x64 (the Perl XS
+        # modules run the target perl.exe).
+        if [[ " ${CI_CROSS_SKIP:-} " == *" ${package} "* ]]; then
+            message "Skipping cross-build of ${package} (CI_CROSS_SKIP)"
+            continue
+        fi
         echo "::group::[cross-build] ${package}"
         execute 'Clear cache' pacman -Scc --noconfirm
         execute 'Fetch keys' "$DIR/fetch-validpgpkeys.sh"
