@@ -80,6 +80,52 @@ failure() { local status="${1}"; local items=("${@:2}"); _status failure "${stat
 success() { local status="${1}"; local items=("${@:2}"); _status success "${status}." "${items[@]}"; exit 0; }
 message() { local status="${1}"; local items=("${@:2}"); _status message "${status}"  "${items[@]}"; }
 
+# Reads a recipe as the aarch64 cross build sees it; prints its first pkgname
+# and its full version (MSYS2 pacman writes the epoch as 1~, not 1:).
+recipe_version() {
+    (set +eo pipefail; MSYS2_ARM64_CROSS=1; CARCH=aarch64
+     . "${1}/PKGBUILD" >/dev/null 2>&1
+     printf '%s %s\n' "${pkgname[0]}" "${epoch:+${epoch}~}${pkgver}-${pkgrel}")
+}
+
+# in_repo <recipe> <pacman command...> <repo>: succeeds if <repo> already has
+# the recipe's current version.
+in_repo() {
+    local recipe="${1}" repo="${!#}" name version have
+    local -a cmd=("${@:2:$#-2}")
+    read -r name version < <(recipe_version "${recipe}")
+    have="$("${cmd[@]}" -Si "${repo}/${name}" 2>/dev/null | sed -n 's/^Version *: *//p')"
+    [[ -n ${have} && ${have} == "${version}" ]] || return 1
+    message "${recipe}: ${version} is already in ${repo}" >&2
+}
+
+# sysroot_deps <recipe>: installs into the sysroot the recipe's depends and
+# makedepends that the msys-aarch64 repository has, with their dependencies.
+# Packages already in the sysroot (built earlier in this run) are kept.
+sysroot_deps() {
+    local -a queue want=()
+    local -A seen=()
+    local dep name
+    readarray -t queue < <(set +eo pipefail; MSYS2_ARM64_CROSS=1; CARCH=aarch64
+        depends=(); makedepends=(); . "${1}/PKGBUILD" >/dev/null 2>&1
+        printf '%s\n' "${depends[@]}" "${makedepends[@]}" | sed 's/[<>=:].*//')
+    while [[ ${#queue[@]} -gt 0 ]]; do
+        dep="${queue[0]}"; queue=("${queue[@]:1}")
+        [[ -z ${dep} || -n ${seen[${dep}]:-} ]] && continue
+        seen[${dep}]=1
+        # Resolves provides (sh -> bash); not in the repository: a host tool.
+        name="$("${sysroot_pacman[@]}" -Sddp --print-format '%n' "${dep}" 2>/dev/null | head -1)" || true
+        [[ -z ${name} ]] && continue
+        "${sysroot_query[@]}" -Q "${name}" >/dev/null 2>&1 && continue
+        want+=("${name}")
+        readarray -t -O "${#queue[@]}" queue < <("${sysroot_pacman[@]}" -Si "msys-aarch64/${name}" 2>/dev/null \
+            | sed -n 's/^Depends On *: *//p' | tr ' ' '\n' | sed 's/[<>=:].*//; /^None$/d; /^$/d')
+    done
+    [[ ${#want[@]} -eq 0 ]] && return 0
+    message "Installing into ${sysroot} from msys-aarch64" "${want[@]}"
+    "${sysroot_pacman[@]}" -S --needed --asdeps --noscriptlet --nodeps --nodeps "${want[@]}"
+}
+
 # Detect
 list_packages || failure 'Could not detect changed files'
 message 'Processing changes'
@@ -104,9 +150,41 @@ if [[ -n ${MSYS2_ARM64_CROSS:-} ]]; then
         esac
     done
     packages=("${toolchain_packages[@]}")
+    unset package toolchain_packages arch
+
+    # The sysroot gets its own pacman configuration and database.
+    sysroot=/usr/aarch64-pc-cygwin
+    sysroot_conf="$PWD/pacman-aarch64.conf"
+    mkdir -p "${sysroot}/var/lib/pacman" "${sysroot}/var/cache/pacman/pkg"
+    printf '[options]\nArchitecture = aarch64\nSigLevel = Never\n' > "${sysroot_conf}"
+    sysroot_query=(pacman --config "${sysroot_conf}" --root "${sysroot}"
+                   --dbpath "${sysroot}/var/lib/pacman")
+    sysroot_pacman=("${sysroot_query[@]}" --cachedir "${sysroot}/var/cache/pacman/pkg"
+                    --noconfirm --noprogressbar)
+
+    # CI_AARCH64_REPO_URL: a pacman repository of earlier aarch64 builds
+    # (msys-aarch64.db: aarch64 packages for the sysroot) and of the cross
+    # toolchain (msys-aarch64-toolchain.db: x86_64 packages for the host).
+    # Recipes whose version is already there are not built again, and the
+    # sysroot dependencies of the others are installed from it.
+    if [[ -n ${CI_AARCH64_REPO_URL:-} ]]; then
+        message 'Using the aarch64 repository' "${CI_AARCH64_REPO_URL}"
+        printf '\n[msys-aarch64-toolchain]\nServer = %s\nSigLevel = Never\n' \
+            "${CI_AARCH64_REPO_URL}" >> /etc/pacman.conf
+        printf '\n[msys-aarch64]\nServer = %s\n' "${CI_AARCH64_REPO_URL}" >> "${sysroot_conf}"
+        pacman -Sy --noconfirm || failure 'Syncing msys-aarch64-toolchain failed'
+        "${sysroot_pacman[@]}" -Sy || failure 'Syncing msys-aarch64 failed'
+
+        packages=($(for package in "${packages[@]}"; do
+            in_repo "${package}" pacman msys-aarch64-toolchain || echo "${package}"
+        done))
+        cross_packages=($(for package in "${cross_packages[@]}"; do
+            in_repo "${package}" "${sysroot_pacman[@]}" msys-aarch64 || echo "${package}"
+        done))
+    fi
     message 'Toolchain packages' "${packages[@]}"
     message 'Packages to cross-build for aarch64' "${cross_packages[@]}"
-    unset package toolchain_packages arch
+    [[ ${#packages[@]} -eq 0 && ${#cross_packages[@]} -eq 0 ]] && success 'All changed packages are already in the aarch64 repository'
 fi
 
 # Build
@@ -115,19 +193,6 @@ message 'Building packages' "${packages[@]}"
 message 'Adding an empty local repository'
 repo-add "$PWD/artifacts/ci.db.tar.gz"
 sed -i '1s|^|[ci]\nServer = file://'"$PWD"'/artifacts/\nSigLevel = Never\n|' /etc/pacman.conf
-
-# Fork testing: CI_SEED_DIR holds the packages of an earlier green run (the
-# cross toolchain and aarch64 builds of the packages below CI_BASE_REF), so
-# only the packages above CI_BASE_REF are built.  The seed toolchain goes into
-# the [ci] repository; the seed aarch64 packages go into the sysroot below.
-declare -a seed_aarch64=()
-if [[ -n ${CI_SEED_DIR:-} && ${#cross_packages[@]} -gt 0 ]]; then
-    seed_dir="$(cygpath -u "${CI_SEED_DIR}")"
-    message 'Seeding from' "${seed_dir}"
-    cp "${seed_dir}"/cross-msysarm64-*-x86_64.pkg.tar.* artifacts/
-    repo-add "$PWD/artifacts/ci.db.tar.gz" "$PWD"/artifacts/cross-msysarm64-*.pkg.tar.*
-    readarray -t seed_aarch64 < <(ls "${seed_dir}"/*-aarch64.pkg.tar.*)
-fi
 pacman -Sy
 
 # Remove git and python
@@ -224,19 +289,9 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
         cross-msysarm64-runtime-devel cross-msysarm64-w32api-headers \
         cross-msysarm64-w32api-runtime cross-msysarm64-windows-default-manifest
 
-    # The sysroot gets its own pacman database. --noscriptlet: install scripts
-    # would run aarch64 programs. --nodeps: aarch64 dependencies can't be
-    # resolved from a repository yet; the build order takes care of them.
-    sysroot=/usr/aarch64-pc-cygwin
-    mkdir -p "${sysroot}/var/lib/pacman" "${sysroot}/var/cache/pacman/pkg"
-    sysroot_pacman=(pacman --root "${sysroot}" --dbpath "${sysroot}/var/lib/pacman"
-                    --cachedir "${sysroot}/var/cache/pacman/pkg" --arch aarch64
-                    --noconfirm --noprogressbar)
-
-    if [[ ${#seed_aarch64[@]} -gt 0 ]]; then
-        "${sysroot_pacman[@]}" -U --noscriptlet --nodeps --nodeps "${seed_aarch64[@]}"             || failure "Seeding ${sysroot} failed"
-    fi
-
+    # --noscriptlet: install scripts would run aarch64 programs.  --nodeps:
+    # host tools in depends are not aarch64 packages; the dependencies that
+    # are come from the build order or from sysroot_deps.
     for package in "${cross_packages[@]}"; do
         # Fork testing: packages that cannot cross-build on x64 (the Perl XS
         # modules run the target perl.exe).
@@ -245,6 +300,9 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
             continue
         fi
         echo "::group::[cross-build] ${package}"
+        if [[ -n ${CI_AARCH64_REPO_URL:-} ]]; then
+            sysroot_deps "${package}" || failure "Installing the sysroot dependencies of ${package} failed"
+        fi
         execute 'Clear cache' pacman -Scc --noconfirm
         execute 'Fetch keys' "$DIR/fetch-validpgpkeys.sh"
         execute 'Building aarch64 binary' makepkg --config "$DIR/../pacman/makepkg_aarch64_cross.conf" --noconfirm --noprogressbar --nocheck --syncdeps --rmdeps --cleanbuild
