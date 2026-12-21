@@ -109,6 +109,47 @@ jobs:
             }
           }
 
+  # Fork testing only: installs the aarch64 repository on the self-hosted
+  # Windows ARM64 runner and runs smoke tests natively.  Only after pushes to
+  # CI_AARCH64_PUBLISH_REF, never for pull requests (the runner is a real
+  # machine).  Shares the runner's concurrency group with arm64-selfhosted.
+  aarch64-native-check:
+    needs: build
+    # (job-level if: has no env context; keep in step with CI_AARCH64_PUBLISH_REF)
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/aarch64-repo-ci' }}
+    runs-on: [self-hosted, msys2-arm64]
+    timeout-minutes: 90
+    concurrency:
+      group: arm64-selfhosted
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    name: aarch64 native check (Windows ARM64)
+    defaults:
+      run:
+        shell: C:\ci-msys64\usr\bin\bash.exe --login -eo pipefail {0}
+    env:
+      MSYSTEM: MSYS
+      CHERE_INVOKING: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install the repository and run the smoke tests
+        run: bash .ci/aarch64-repo-native-check.sh /c/ci-state/aarch64-repo-check "${CI_AARCH64_REPO_URL}"
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: aarch64-native-check
+          path: |
+            C:\ci-state\aarch64-repo-check\check-results.txt
+            C:\ci-state\aarch64-repo-check\pe.txt
+            C:\ci-state\aarch64-repo-check\install.log
+          if-no-files-found: ignore
+
   package-grokker:
     runs-on: ubuntu-latest
     needs: build
