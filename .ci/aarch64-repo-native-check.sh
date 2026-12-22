@@ -56,18 +56,11 @@ for f in "${WORK}"/rt/usr/aarch64-pc-cygwin/bin/*; do
 done
 mkdir -p "${ROOT}/usr/libexec" && cp -f "${WORK}"/rt/usr/aarch64-pc-cygwin/libexec/* "${ROOT}/usr/libexec/"
 
-# Known gap: there is no aarch64 gcc-libs package yet.  Packages built by the
-# cross gcc import its runtime DLLs (cyggcc_s-seh-1.dll, cygstdc++-6.dll),
-# which only the x86_64 cross-msysarm64-gcc package carries; take them from it.
-"${T[@]}" -Sw -dd cross-msysarm64-gcc >/dev/null || fail "download cross-msysarm64-gcc"
-mkdir -p "${WORK}/gcc"
-bsdtar -xf "${WORK}"/cache/cross-msysarm64-gcc-[0-9]*.pkg.tar.zst -C "${WORK}/gcc" \
-    --include '*.dll' usr/lib/gcc/aarch64-pc-cygwin || fail "unpack the gcc runtime DLLs"
-gcc_dlls=()
-while IFS= read -r -d '' f; do
-    [[ $(file -b "$f") == *ARM64* ]] && cp -f "$f" "${ROOT}/usr/bin/" && gcc_dlls+=("$(basename "$f")")
-done < <(find "${WORK}/gcc" -name '*.dll' -print0)
-echo "  gcc runtime DLLs from the cross toolchain: ${gcc_dlls[*]}"
+# The gcc runtime DLLs the cross-built packages import come from the aarch64
+# gcc-libs package (gcc-libs-aarch64), installed above with the rest of the repo.
+for f in cyggcc_s-seh-1.dll cygstdc++-6.dll; do
+    [[ -f ${ROOT}/usr/bin/${f} ]] || fail "${f} missing: is gcc-libs in msys-aarch64?"
+done
 
 # What MSYS2's filesystem and install scripts would set up.
 mkdir -p "${ROOT}"/{tmp,var/tmp,home,dev,etc}
@@ -98,7 +91,6 @@ cat "${WORK}/smoke.txt"
     echo "aarch64 repository check: ${URL}"
     echo "packages installed: ${#pkgs[@]}"
     echo "PE files: ${npe} (ARM64 ${arm}, other ${x86})"
-    echo "known gap, no aarch64 gcc-libs package: copied from cross-msysarm64-gcc: ${gcc_dlls[*]}"
     echo "dependencies not in the repository yet (missing -> needed by):"
     sed -n "s/^error: missing '\(.*\)' dependency for '\(.*\)'$/\1 \2/p" "${WORK}/missing-deps.txt" \
         | awk '{n[$1]=n[$1] " " $2} END {for (d in n) print "  " d " ->" n[d]}' | sort
