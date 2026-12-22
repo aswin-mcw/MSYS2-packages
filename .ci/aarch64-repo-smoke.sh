@@ -55,4 +55,7 @@ t "dos2unix"                    '^0$'                    sh -c 'printf "a\r\n" >
 t "fork + pipes (200 procs)"    '^200$'                  sh -c 'for i in $(seq 200); do echo $i | cat; done | wc -l'
 t "cygpath"                     '^C:\\Windows$'          cygpath -w /c/Windows
 t "winsup ps"                   'PID'                    ps
+t "make -j4"                    '^ab$'                   sh -c 'mkdir -p mk && cd mk && printf "all: a b\n\t@cat a b | tr -d \"\\\\n\"\na b:\n\t@echo \$@ > \$@\n" > Makefile && make -s -j4'
+t "info + install-info"         'Invoking Info'          sh -c 'install-info /usr/share/info/info-stnd.info dir && info -f /usr/share/info/info-stnd.info -n "Invoking Info" -o - | head -1'
+t "tclsh + Thread"              '^42 aarch64$'           sh -c 'echo "package require Thread; set t [thread::create {thread::wait}]; puts \"[thread::send \$t {expr {6*7}}] \$tcl_platform(machine)\"; thread::release \$t" | tclsh8.6'
 cd / && rm -rf "$T"
