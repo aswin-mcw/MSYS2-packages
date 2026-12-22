@@ -58,4 +58,7 @@ t "winsup ps"                   'PID'                    ps
 t "make -j4"                    '^ab$'                   sh -c 'mkdir -p mk && cd mk && printf "all: a b\n\t@cat a b | tr -d \"\\\\n\"\na b:\n\t@echo \$@ > \$@\n" > Makefile && make -s -j4'
 t "info + install-info"         'Invoking Info'          sh -c 'install-info /usr/share/info/info-stnd.info dir && info -f /usr/share/info/info-stnd.info -n "Invoking Info" -o - | head -1'
 t "tclsh + Thread"              '^42 aarch64$'           sh -c 'echo "package require Thread; set t [thread::create {thread::wait}]; puts \"[thread::send \$t {expr {6*7}}] \$tcl_platform(machine)\"; thread::release \$t" | tclsh8.6'
+t "msgfmt + gettext"            '^Hallo$'                sh -c 'mkdir -p gt/de/LC_MESSAGES && printf "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\\\n\"\n\nmsgid \"Hello\"\nmsgstr \"Hallo\"\n" > gt/de.po && msgfmt -o gt/de/LC_MESSAGES/t.mo gt/de.po && TEXTDOMAINDIR=$PWD/gt LANGUAGE=de LANG=de_DE.UTF-8 gettext -d t Hello'
+t "curl file://"                '^hi$'                   sh -c 'echo hi > c.txt && curl -s "file://$PWD/c.txt"'
+t "curl features"               '^all$'                  sh -c 'f=$(curl -V) && for w in HTTP2 HTTP3 brotli zstd IDN PSL sftp; do case "$f" in *"$w"*) ;; *) echo "no $w"; exit 1 ;; esac; done && echo all'
 cd / && rm -rf "$T"
