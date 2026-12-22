@@ -132,6 +132,17 @@ message 'Processing changes'
 
 [ "${#packages[@]}" -eq 0 ] && success 'No changes in package recipes'
 
+# Native builds skip recipes that are only for aarch64 (gcc-libs-aarch64).
+if [[ -z ${MSYS2_ARM64_CROSS:-} ]]; then
+    packages=($(for package in "${packages[@]}"; do
+        readarray -t arch < <(set +eo pipefail; arch=(); . "${package}/PKGBUILD"; printf '%s\n' "${arch[@]}")
+        [[ " ${arch[*]} " == *" aarch64 "* && " ${arch[*]} " != *" ${CARCH:-$(uname -m)} "* && " ${arch[*]} " != *" any "* ]] \
+            && message "Skipping ${package}: aarch64 only" >&2 || echo "${package}"
+    done))
+    unset package arch
+    [ "${#packages[@]}" -eq 0 ] && success 'No changes in package recipes for this architecture'
+fi
+
 # Cross-building for aarch64-pc-cygwin (MSYS2_ARM64_CROSS=1). The cross
 # toolchain is not in the repository yet, so the changed toolchain packages are
 # built and installed first; then every changed package that lists aarch64 in

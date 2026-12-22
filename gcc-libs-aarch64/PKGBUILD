@@ -1,0 +1,35 @@
+# Maintainer: Windows on ARM Experiments
+
+# gcc-libs for aarch64-pc-cygwin.  Until there is a native aarch64 gcc, every
+# aarch64 package is built by cross-msysarm64-gcc and imports that compiler's
+# target runtime DLLs, so the runtime is packaged from it instead of from the
+# gcc recipe (which builds the x86_64 compiler).  Keep pkgver in step with
+# cross-msysarm64-gcc.
+
+pkgname=gcc-libs
+_crossgcc=cross-msysarm64-gcc
+_target=aarch64-pc-cygwin
+pkgver=17.0.0
+pkgrel=1
+pkgdesc="Runtime libraries shipped by GCC (aarch64, from the cross compiler)"
+arch=('aarch64')
+license=('spdx:LGPL-2.1-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later')
+url="https://gcc.gnu.org/"
+makedepends=("${_crossgcc}>=${pkgver}")  # licenses: from the host gcc-libs (base)
+options=('!strip')
+
+package() {
+  local _libdir=/usr/lib/gcc/${_target}
+  local _dll _f
+
+  mkdir -p "${pkgdir}/usr/bin"
+  for _dll in cyggcc_s-seh-1.dll cygstdc++-6.dll; do
+    _f=$(find "${_libdir}" -name "${_dll}" -print -quit)
+    [[ -n ${_f} ]] || { error "${_dll} not found under ${_libdir}"; return 1; }
+    install -m755 "${_f}" "${pkgdir}/usr/bin/${_dll}"
+  done
+
+  # GCC's runtime licenses: the same texts the x86_64 gcc-libs installs.
+  install -Dm644 -t "${pkgdir}/usr/share/licenses/gcc-libs" \
+    /usr/share/licenses/gcc-libs/{COPYING3,COPYING.LIB,RUNTIME.LIBRARY.EXCEPTION}
+}
