@@ -19,6 +19,9 @@ env:
   CI_AARCH64_REPO_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/aarch64-repo
   CI_AARCH64_PUBLISH_REF: refs/heads/aarch64-repo-ci
   CI_CROSS_SKIP: perl-clone perl-html-parser perl-net-ssleay perl-termreadkey subversion
+  # Recipes whose build runs the aarch64 programs it builds: the x86_64 cross
+  # job leaves them to the aarch64-host-build job on Windows on ARM64.
+  CI_AARCH64_HOST_BUILD: perl
 
 jobs:
   build:
@@ -109,12 +112,92 @@ jobs:
             }
           }
 
+  # Cross-builds the CI_AARCH64_HOST_BUILD recipes on a GitHub-hosted Windows
+  # on ARM64 runner: the same x86_64 MSYS2 and cross toolchain as the cross
+  # job (running emulated), but the aarch64 programs these builds run (perl's
+  # Configure tests and miniperl) run natively.  After the cross job, which
+  # publishes the toolchain and the dependencies these recipes use.
+  aarch64-host-build:
+    needs: build
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master'}}
+    runs-on: windows-11-arm
+    name: MSYS cross-aarch64 (Windows ARM64 host)
+    permissions:
+      contents: write
+    steps:
+      - name: Gather Facts
+        id: facts
+        run : |
+          Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize -Wrap
+          Get-CIMInstance -Class Win32_Processor | Select-Object -Property Name
+          $BUILD_DRIVE = Split-Path $env:GITHUB_WORKSPACE -Qualifier
+          echo "drive=$BUILD_DRIVE" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: temp
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        env:
+          __SETUP_MSYS2_USE_STAGING: 'true'
+        with:
+          msystem: MSYS
+          install: git python base-devel ntldd
+          update: true
+          location: '${{ steps.facts.outputs.drive }}\S'
+
+      - name: Move Checkout
+        run: |
+          $path = "${{ steps.facts.outputs.drive }}\_"
+          If (Test-Path "$path") { rm -r -fo "$path" }
+          Move-Item -Path ".\temp" -Destination "$path"
+
+      - name: CI-Build
+        shell: msys2 {0}
+        run: |
+          cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          export MSYS2_ARM64_CROSS=1 CI_AARCH64_HOST_ONLY=1; unset CI_BASE_REF
+          ./.ci/ci-build.sh
+
+      - name: "Upload binaries"
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MSYS-cross-aarch64-host-packages
+          path: ${{ steps.facts.outputs.drive }}/_/artifacts/*.pkg.tar.*
+          if-no-files-found: ignore
+
+      - name: Update the aarch64 repository
+        if: ${{ github.event_name == 'push' && github.ref == env.CI_AARCH64_PUBLISH_REF }}
+        shell: msys2 {0}
+        run: |
+          cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          ./.ci/aarch64-repo-update.sh artifacts ../repo-upload "${CI_AARCH64_REPO_URL}"
+
+      - name: Upload to the aarch64 repository
+        if: ${{ github.event_name == 'push' && github.ref == env.CI_AARCH64_PUBLISH_REF }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "${{ steps.facts.outputs.drive }}/repo-upload"
+          # Packages first, so the databases never name a missing file.
+          foreach ($pattern in '*.pkg.tar.zst', '*.db*') {
+            $files = @(Get-ChildItem -Path $dir -Filter $pattern | ForEach-Object FullName)
+            if ($files.Count -gt 0) {
+              gh release upload $env:CI_AARCH64_REPO_TAG @files --clobber --repo '${{ github.repository }}'
+              if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+          }
+
   # Fork testing only: installs the aarch64 repository on the self-hosted
   # Windows ARM64 runner and runs smoke tests natively.  Only after pushes to
   # CI_AARCH64_PUBLISH_REF, never for pull requests (the runner is a real
   # machine).  Shares the runner's concurrency group with arm64-selfhosted.
   aarch64-native-check:
-    needs: build
+    needs: [build, aarch64-host-build]
     # (job-level if: has no env context; keep in step with CI_AARCH64_PUBLISH_REF)
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/aarch64-repo-ci' }}
     runs-on: [self-hosted, msys2-arm64]

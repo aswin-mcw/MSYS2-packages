@@ -193,6 +193,24 @@ if [[ -n ${MSYS2_ARM64_CROSS:-} ]]; then
             in_repo "${package}" "${sysroot_pacman[@]}" msys-aarch64 || echo "${package}"
         done))
     fi
+
+    # CI_AARCH64_HOST_BUILD: recipes whose build runs the aarch64 programs it
+    # builds (perl: Configure's test programs, miniperl).  An x86_64 machine
+    # cannot run them, so they are cross-built on Windows on ARM64, where the
+    # x86_64 MSYS2 runs emulated and the aarch64 programs natively: there
+    # CI_AARCH64_HOST_ONLY=1 builds only these and no toolchain packages.
+    cross_packages=($(for package in "${cross_packages[@]}"; do
+        if [[ " ${CI_AARCH64_HOST_BUILD:-} " == *" ${package} "* ]]; then
+            [[ -n ${CI_AARCH64_HOST_ONLY:-} ]] && echo "${package}" \
+                || message "Leaving ${package} to the Windows on ARM64 job (CI_AARCH64_HOST_BUILD)" >&2
+        else
+            [[ -n ${CI_AARCH64_HOST_ONLY:-} ]] || echo "${package}"
+        fi
+    done))
+    if [[ -n ${CI_AARCH64_HOST_ONLY:-} ]]; then
+        [[ ${#packages[@]} -eq 0 ]] || message 'Toolchain packages are built by the x86_64 job' "${packages[@]}"
+        packages=()
+    fi
     message 'Toolchain packages' "${packages[@]}"
     message 'Packages to cross-build for aarch64' "${cross_packages[@]}"
     [[ ${#packages[@]} -eq 0 && ${#cross_packages[@]} -eq 0 ]] && success 'All changed packages are already in the aarch64 repository'
