@@ -21,6 +21,13 @@ makedepends=(
   'libxcrypt-devel'
   'zlib-devel'
 )
+# aarch64-pc-cygwin cross: where the aarch64 programs the build runs find
+# their DLLs (gcc-libs, libxcrypt, zlib, ... and the ARM64 msys-2.0.dll).
+# The MSYS2 runtime takes its root from the path of the msys-2.0.dll it
+# loaded: from the sysroot's usr/bin that is the build machine's MSYS2
+# root, so miniperl finds /bin/sh and make.  From the toolchain's
+# /usr/aarch64-pc-cygwin/bin it is not, so that copy must not be used.
+_xpath=/usr/aarch64-pc-cygwin/usr/bin
 source=(
   "https://www.cpan.org/src/5.0/perl-${pkgver}.tar.xz"
   'perlbin.sh'
@@ -202,16 +209,21 @@ _EOF
   # it builds have to run, so this is built on Windows on ARM64 (the x86_64
   # MSYS2 runs emulated) and Configure is run as for a native build with the
   # cross tools named (see build()).  The Cygwin hints reset PATH to
-  # .:/usr/bin/, dropping the sysroot's usr/bin, where those programs find
-  # the ARM64 msys-2.0.dll, and they name the build machine's libmsys-2.0.a
-  # and /usr/lib, where Configure looks for the libraries to link (-lgdbm,
-  # -ldb, -lcrypt): look in the sysroot as the cross GCC does.
+  # .:/usr/bin/, dropping the sysroot directory where those programs find
+  # their DLLs (see _xpath), and they name the build
+  # machine's libmsys-2.0.a and /usr/lib, where Configure looks for the
+  # libraries to link (-lgdbm, -ldb, -lcrypt): look in the sysroot as the
+  # cross GCC does.
   if [[ ${CARCH} == aarch64 || -n ${MSYS2_ARM64_CROSS:-} ]]; then
-    sed -i -e "s|^PATH='.:/usr/bin/'|PATH='.:/usr/bin/:/usr/aarch64-pc-cygwin/usr/bin'|" \
+    if [[ ! -f ${_xpath}/msys-2.0.dll ]]; then
+      error "${_xpath}/msys-2.0.dll is missing: copy the ARM64 runtime there from /usr/aarch64-pc-cygwin/bin"
+      return 1
+    fi
+    sed -i -e "s|^PATH='.:/usr/bin/'|PATH='.:/usr/bin/:${_xpath}'|" \
            -e "s|libc='/usr/lib/libmsys-2.0.a'|libc='/usr/aarch64-pc-cygwin/lib/libmsys-2.0.a'|" \
            -e "s|libpth='/usr/lib'|libpth='/usr/aarch64-pc-cygwin/lib /usr/aarch64-pc-cygwin/usr/lib'|" \
            hints/cygwin.sh
-    grep -q "^PATH='.:/usr/bin/:/usr/aarch64-pc-cygwin/usr/bin'" hints/cygwin.sh
+    grep -q "^PATH='.:/usr/bin/:${_xpath}'" hints/cygwin.sh
     grep -q "libc='/usr/aarch64-pc-cygwin/lib/libmsys-2.0.a'" hints/cygwin.sh
     grep -q "libpth='/usr/aarch64-pc-cygwin/lib /usr/aarch64-pc-cygwin/usr/lib'" hints/cygwin.sh
     # MakeMaker drops a library it does not find in the directory Win32's
@@ -253,6 +265,8 @@ EOF
     _tools=(-Dcc="${srcdir}/xbin/aarch64-pc-cygwin-gcc-exe" -Dld=aarch64-pc-cygwin-g++
             -Dar=aarch64-pc-cygwin-ar -Dfull_ar=/usr/bin/aarch64-pc-cygwin-ar
             -Dranlib=aarch64-pc-cygwin-ranlib -Dnm=aarch64-pc-cygwin-nm)
+    # make runs miniperl and the new perl
+    export PATH="${PATH}:${_xpath}"
   fi
 
   export MSYSTEM=CYGWIN
@@ -279,12 +293,13 @@ EOF
 
   # aarch64-pc-cygwin cross: Configure takes the architecture name and OS
   # version from the build shell's uname (x86_64) and discards a -D archname
-  # that disagrees with it.  Set them in config.sh as the ARM64 runtime
-  # reports them (aarch64-cygwin-thread-multi, as x86_64-cygwin-thread-multi
-  # in the x86_64 package) and let Configure -S regenerate config.h from it.
+  # that disagrees with it.  Set them in config.sh for the ARM64 runtime
+  # (aarch64-cygwin-thread-multi, as x86_64-cygwin-thread-multi in the x86_64
+  # package; the version of the cross-msysarm64-runtime built against) and
+  # let Configure -S regenerate config.h from it.
   if [[ ${CARCH} == aarch64 || -n ${MSYS2_ARM64_CROSS:-} ]]; then
     local _osvers
-    _osvers=$(/usr/aarch64-pc-cygwin/usr/bin/uname.exe -r | tr -d '\r')
+    _osvers=$(pacman -Q cross-msysarm64-runtime | sed -n 's/^[^ ]* \([^-]*\)-.*/\1.aarch64/p')
     [[ -n ${_osvers} ]]
     sed -i -e "s/^archname=.*/archname='aarch64-cygwin-thread-multi'/" \
            -e "s/^myarchname=.*/myarchname='aarch64-cygwin'/" \
@@ -344,6 +359,7 @@ package_perl() {
   local _dest="${pkgdir}"
   if [[ ${CARCH} == aarch64 || -n ${MSYS2_ARM64_CROSS:-} ]]; then
     _dest=$(cygpath -m "${pkgdir}")
+    export PATH="${PATH}:${_xpath}"
   fi
   make DESTDIR="${_dest}" install
 
@@ -376,7 +392,7 @@ package_perl() {
              -e 's|/usr/bin/aarch64-pc-cygwin-ar|/usr/bin/ar|g' \
              -e 's|aarch64-pc-cygwin-g++|g++|g' \
              -e 's/aarch64-pc-cygwin-\(ar\|nm\|ranlib\)\b/\1/g' \
-             -e "s|:/usr/aarch64-pc-cygwin/usr/bin'|'|" \
+             -e "s|:${_xpath}'|'|" \
              -e 's|/usr/aarch64-pc-cygwin/include /usr/aarch64-pc-cygwin/usr/include|/usr/include|g' \
              -e 's|/usr/aarch64-pc-cygwin/lib /usr/aarch64-pc-cygwin/usr/lib|/usr/lib|g' \
              -e 's|/usr/aarch64-pc-cygwin/usr/|/usr/|g' \

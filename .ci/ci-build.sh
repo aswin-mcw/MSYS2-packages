@@ -123,7 +123,10 @@ sysroot_deps() {
     done
     [[ ${#want[@]} -eq 0 ]] && return 0
     message "Installing into ${sysroot} from msys-aarch64" "${want[@]}"
-    "${sysroot_pacman[@]}" -S --needed --asdeps --noscriptlet --nodeps --nodeps "${want[@]}"
+    # --overwrite: the msys-2.0.dll copied into the sysroot with the cross
+    # toolchain, if msys2-runtime is one of them.
+    "${sysroot_pacman[@]}" -S --needed --asdeps --noscriptlet --nodeps --nodeps \
+        --overwrite 'usr/bin/msys-2.0.dll' "${want[@]}"
 }
 
 # Detect
@@ -317,6 +320,14 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
         cross-msysarm64-binutils cross-msysarm64-gcc cross-msysarm64-runtime \
         cross-msysarm64-runtime-devel cross-msysarm64-w32api-headers \
         cross-msysarm64-w32api-runtime cross-msysarm64-windows-default-manifest
+
+    # aarch64 programs that a build runs (CI_AARCH64_HOST_BUILD) load the ARM64
+    # msys-2.0.dll from the sysroot's usr/bin.  The MSYS2 runtime takes its
+    # root from the DLL's path, and from there it is this MSYS2's root, so
+    # they find /bin/sh and make; the toolchain's copy in
+    # /usr/aarch64-pc-cygwin/bin would give them a root of their own.
+    mkdir -p "${sysroot}/usr/bin"
+    cp -f /usr/aarch64-pc-cygwin/bin/msys-2.0.dll "${sysroot}/usr/bin/"
 
     # --noscriptlet: install scripts would run aarch64 programs.  --nodeps:
     # host tools in depends are not aarch64 packages; the dependencies that
