@@ -24,9 +24,10 @@ makedepends=(
 # aarch64-pc-cygwin cross: where the aarch64 programs the build runs find
 # their DLLs (gcc-libs, libxcrypt, zlib, ... and the ARM64 msys-2.0.dll).
 # The MSYS2 runtime takes its root from the path of the msys-2.0.dll it
-# loaded: from the sysroot's usr/bin that is the build machine's MSYS2
-# root, so miniperl finds /bin/sh and make.  From the toolchain's
-# /usr/aarch64-pc-cygwin/bin it is not, so that copy must not be used.
+# loaded: from the sysroot's usr/bin that is the sysroot, whose etc/fstab
+# can mount the build machine's MSYS2 root over it (the CI does), so that
+# miniperl finds /bin/sh and make.  The toolchain's copy in
+# /usr/aarch64-pc-cygwin/bin gives a root of its own, so it is not used.
 _xpath=/usr/aarch64-pc-cygwin/usr/bin
 source=(
   "https://www.cpan.org/src/5.0/perl-${pkgver}.tar.xz"

@@ -123,10 +123,10 @@ sysroot_deps() {
     done
     [[ ${#want[@]} -eq 0 ]] && return 0
     message "Installing into ${sysroot} from msys-aarch64" "${want[@]}"
-    # --overwrite: the msys-2.0.dll copied into the sysroot with the cross
-    # toolchain, if msys2-runtime is one of them.
+    # --overwrite: the msys-2.0.dll and fstab put into the sysroot with the
+    # cross toolchain, if msys2-runtime or filesystem is one of them.
     "${sysroot_pacman[@]}" -S --needed --asdeps --noscriptlet --nodeps --nodeps \
-        --overwrite 'usr/bin/msys-2.0.dll' "${want[@]}"
+        --overwrite 'usr/bin/msys-2.0.dll' --overwrite 'etc/fstab' "${want[@]}"
 }
 
 # Detect
@@ -322,12 +322,15 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
         cross-msysarm64-w32api-runtime cross-msysarm64-windows-default-manifest
 
     # aarch64 programs that a build runs (CI_AARCH64_HOST_BUILD) load the ARM64
-    # msys-2.0.dll from the sysroot's usr/bin.  The MSYS2 runtime takes its
-    # root from the DLL's path, and from there it is this MSYS2's root, so
-    # they find /bin/sh and make; the toolchain's copy in
-    # /usr/aarch64-pc-cygwin/bin would give them a root of their own.
-    mkdir -p "${sysroot}/usr/bin"
+    # msys-2.0.dll from the sysroot's usr/bin, so the MSYS2 runtime takes the
+    # sysroot as their root (it derives the root from the DLL's path).  The
+    # sysroot's fstab mounts this MSYS2's root over it: they then see the
+    # same files as the build (/bin/sh, make, the source tree, the sysroot
+    # itself at /usr/aarch64-pc-cygwin) under the same paths.
+    mkdir -p "${sysroot}/usr/bin" "${sysroot}/etc"
     cp -f /usr/aarch64-pc-cygwin/bin/msys-2.0.dll "${sysroot}/usr/bin/"
+    printf 'none / cygdrive binary,posix=0,noacl,user 0 0\n%s / ntfs binary,posix=0,noacl,override 0 0\n' \
+        "$(cygpath -m /)" > "${sysroot}/etc/fstab"
 
     # --noscriptlet: install scripts would run aarch64 programs.  --nodeps:
     # host tools in depends are not aarch64 packages; the dependencies that
