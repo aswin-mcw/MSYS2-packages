@@ -336,8 +336,7 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
     # host tools in depends are not aarch64 packages; the dependencies that
     # are come from the build order or from sysroot_deps.
     for package in "${cross_packages[@]}"; do
-        # Fork testing: packages that cannot cross-build on x64 (the Perl XS
-        # modules run the target perl.exe).
+        # Fork testing: recipes not cross-built yet (subversion).
         if [[ " ${CI_CROSS_SKIP:-} " == *" ${package} "* ]]; then
             message "Skipping cross-build of ${package} (CI_CROSS_SKIP)"
             continue

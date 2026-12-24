@@ -18,10 +18,11 @@ env:
   CI_AARCH64_REPO_TAG: aarch64-repo
   CI_AARCH64_REPO_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/aarch64-repo
   CI_AARCH64_PUBLISH_REF: refs/heads/aarch64-repo-ci
-  CI_CROSS_SKIP: perl-clone perl-html-parser perl-net-ssleay perl-termreadkey subversion
+  CI_CROSS_SKIP: subversion
   # Recipes whose build runs the aarch64 programs it builds: the x86_64 cross
-  # job leaves them to the aarch64-host-build job on Windows on ARM64.
-  CI_AARCH64_HOST_BUILD: perl
+  # job leaves them to the aarch64-host-build job on Windows on ARM64 (the
+  # perl XS modules run the target perl for Makefile.PL and xsubpp).
+  CI_AARCH64_HOST_BUILD: perl perl-clone perl-html-parser perl-net-ssleay perl-termreadkey
 
 jobs:
   build:
