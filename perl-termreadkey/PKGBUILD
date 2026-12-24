@@ -28,7 +28,7 @@ build() {
   # runs natively on the ARM64 build machine), so MakeMaker takes the
   # target's %Config; the cross compiler builds against the sysroot's
   # perl headers and DLL.
-  local _perl=perl _mmargs=()
+  local _perl=perl _mmargs=() _perl5lib=
   if [[ ${CARCH} == aarch64 || -n ${MSYS2_ARM64_CROSS:-} ]]; then
     local _s=/usr/aarch64-pc-cygwin
     _perl=${_s}/usr/bin/perl.exe
@@ -36,6 +36,15 @@ build() {
              PERL_INC=${_s}/usr/lib/perl5/core_perl/CORE
              PERL_ARCHLIB=${_s}/usr/lib/perl5/core_perl
              PERL=${_perl} FULLPERL=${_perl})
+    # The sysroot fstab of the CI gives the target perl the build machine's
+    # MSYS2 root, where /usr/lib/perl5 is the host's x86_64 perl: point its
+    # @INC and MakeMaker's -I at the sysroot's library.  The x86_64 runtime
+    # takes the aarch64 perl for a Windows program and would turn the list
+    # into Windows paths, which perl splits at the drive colons.
+    local -x MSYS2_ENV_CONV_EXCL=${MSYS2_ENV_CONV_EXCL:+${MSYS2_ENV_CONV_EXCL};}PERL5LIB
+    _perl5lib=${_s}/usr/lib/perl5/vendor_perl:${_s}/usr/share/perl5/vendor_perl:${_s}/usr/lib/perl5/core_perl:${_s}/usr/share/perl5/core_perl
+    _mmargs+=(PERL_LIB=${_s}/usr/share/perl5/core_perl)
+    local -x PERL5LIB=${_perl5lib}
   fi
   cd "${srcdir}/${_perlname}-${pkgver}"
   ${_perl} Makefile.PL INSTALLDIRS=vendor "${_mmargs[@]}"
@@ -53,6 +62,9 @@ package() {
   local _dest=${pkgdir}
   if [[ ${CARCH} == aarch64 || -n ${MSYS2_ARM64_CROSS:-} ]]; then
     _dest=$(cygpath -m "${_dest}")
+    local _s=/usr/aarch64-pc-cygwin
+    local -x PERL5LIB=${_s}/usr/lib/perl5/vendor_perl:${_s}/usr/share/perl5/vendor_perl:${_s}/usr/lib/perl5/core_perl:${_s}/usr/share/perl5/core_perl
+    local -x MSYS2_ENV_CONV_EXCL=${MSYS2_ENV_CONV_EXCL:+${MSYS2_ENV_CONV_EXCL};}PERL5LIB
   fi
   cd "${srcdir}/${_perlname}-${pkgver}"
   make DESTDIR="${_dest}" install
