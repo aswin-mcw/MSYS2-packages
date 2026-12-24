@@ -347,7 +347,16 @@ if [[ ${#cross_packages[@]} -gt 0 ]]; then
         fi
         execute 'Clear cache' pacman -Scc --noconfirm
         execute 'Fetch keys' "$DIR/fetch-validpgpkeys.sh"
-        execute 'Building aarch64 binary' makepkg --config "$DIR/../pacman/makepkg_aarch64_cross.conf" --noconfirm --noprogressbar --nocheck --syncdeps --rmdeps --cleanbuild
+        # On the Windows on ARM64 runner (x86_64 MSYS2, emulated) makepkg has
+        # been seen to exit 0 with no output and no package: build again then.
+        # A failing build still fails at once.
+        for attempt in 1 2 3; do
+            execute 'Building aarch64 binary' makepkg --config "$DIR/../pacman/makepkg_aarch64_cross.conf" --noconfirm --noprogressbar --nocheck --syncdeps --rmdeps --cleanbuild
+            compgen -G "$PWD/$package/*.pkg.tar.*" > /dev/null && break
+            [[ ${attempt} -lt 3 ]] || failure "makepkg succeeded ${attempt} times without making a package"
+            message "makepkg succeeded without making a package (attempt ${attempt} of 3); building again"
+        done
+        unset attempt
         cp $PWD/$package/*.pkg.tar.* $PWD/artifacts
         echo "::endgroup::"
 
