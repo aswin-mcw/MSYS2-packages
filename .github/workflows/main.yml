@@ -8,6 +8,23 @@ on:
   push:
   pull_request:
 
+# Fork testing only.  The cross toolchain and the aarch64 packages are kept in
+# a pacman repository made of the assets of the release CI_AARCH64_REPO_TAG;
+# the cross-aarch64 job, and aarch64-host-build after it, build only what is
+# not there yet and, on pushes to CI_AARCH64_PUBLISH_REF, add what they built.
+# The x86_64 job (build) builds only the packages above CI_BASE_REF and runs
+# alongside them.
+env:
+  CI_BASE_REF: c00c1734b3a33e23c4a5ce59f540d4f4565dffa0
+  CI_AARCH64_REPO_TAG: aarch64-repo-v14
+  CI_AARCH64_REPO_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/aarch64-repo-v14
+  CI_AARCH64_PUBLISH_REF: refs/heads/ci-v14
+  CI_CROSS_SKIP: subversion
+  # Recipes whose build runs the aarch64 programs it builds: the x86_64 cross
+  # job leaves them to the aarch64-host-build job on Windows on ARM64 (the
+  # perl XS modules run the target perl for Makefile.PL and xsubpp).
+  CI_AARCH64_HOST_BUILD: perl perl-clone perl-html-parser perl-net-ssleay perl-termreadkey
+
 jobs:
   build:
     if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master'}}
@@ -15,10 +32,12 @@ jobs:
       fail-fast: false
       matrix:
         include: [
-          { msystem: MSYS, runner: windows-2025 },
+          { msystem: MSYS, runner: windows-2025, name: MSYS, artifact: MSYS-packages },
         ]
-    name: ${{ matrix.msystem }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
     steps:
       - name: Gather Facts
         id: facts
@@ -56,14 +75,216 @@ jobs:
         id: build
         run: |
           cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          unset CI_AARCH64_REPO_URL
           ./.ci/ci-build.sh
 
       - name: "Upload binaries"
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.msystem }}-packages
+          name: ${{ matrix.artifact }}
           path: ${{ steps.facts.outputs.drive }}/_/artifacts/*.pkg.tar.*
+          if-no-files-found: ignore
+
+  # Cross-builds for aarch64 on x86_64: the toolchain packages and every
+  # changed recipe that lists aarch64 (except CI_AARCH64_HOST_BUILD).  A job of
+  # its own, not a matrix entry of build, so that the jobs after it do not wait
+  # for the x86_64 build.
+  cross-aarch64:
+    if: ${{ 1 == 1 && (github.event_name != 'push' || github.ref != 'refs/heads/master') }}
+    runs-on: windows-2025
+    name: MSYS cross-aarch64
+    permissions:
+      contents: write
+    steps:
+      - name: Gather Facts
+        id: facts
+        run : |
+          Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize -Wrap
+          Get-CIMInstance -Class Win32_Processor | Select-Object -Property Name
+          Get-CIMInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum | Format-Table @{n="TotalPhysicalMemory";e={$_.Sum}}
+          $BUILD_DRIVE = Split-Path $env:GITHUB_WORKSPACE -Qualifier
+          echo "drive=$BUILD_DRIVE" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: temp
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        env:
+          __SETUP_MSYS2_USE_STAGING: 'true'
+        with:
+          msystem: MSYS
+          install: git python base-devel ntldd
+          update: true
+          location: '${{ steps.facts.outputs.drive }}\S'
+
+      - name: Move Checkout
+        run: |
+          $path = "${{ steps.facts.outputs.drive }}\_"
+          If (Test-Path "$path") { rm -r -fo "$path" }
+          Move-Item -Path ".\temp" -Destination "$path"
+
+      - name: CI-Build
+        shell: msys2 {0}
+        run: |
+          cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          # Every changed recipe is checked against the aarch64 repository.
+          export MSYS2_ARM64_CROSS=1; unset CI_BASE_REF
+          ./.ci/ci-build.sh
+
+      - name: "Upload binaries"
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MSYS-cross-aarch64-packages
+          path: ${{ steps.facts.outputs.drive }}/_/artifacts/*.pkg.tar.*
+          if-no-files-found: ignore
+
+      - name: Update the aarch64 repository
+        if: ${{ github.event_name == 'push' && github.ref == env.CI_AARCH64_PUBLISH_REF }}
+        shell: msys2 {0}
+        run: |
+          cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          ./.ci/aarch64-repo-update.sh artifacts ../repo-upload "${CI_AARCH64_REPO_URL}"
+
+      - name: Upload to the aarch64 repository
+        if: ${{ github.event_name == 'push' && github.ref == env.CI_AARCH64_PUBLISH_REF }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "${{ steps.facts.outputs.drive }}/repo-upload"
+          # Packages first, so the databases never name a missing file.
+          foreach ($pattern in '*.pkg.tar.zst', '*.db*') {
+            $files = @(Get-ChildItem -Path $dir -Filter $pattern | ForEach-Object FullName)
+            if ($files.Count -gt 0) {
+              gh release upload $env:CI_AARCH64_REPO_TAG @files --clobber --repo '${{ github.repository }}'
+              if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+          }
+
+  # Cross-builds the CI_AARCH64_HOST_BUILD recipes on a GitHub-hosted Windows
+  # on ARM64 runner: the same x86_64 MSYS2 and cross toolchain as the cross
+  # job (running emulated), but the aarch64 programs these builds run (perl's
+  # Configure tests and miniperl) run natively.  After the cross job, which
+  # publishes the toolchain and the dependencies these recipes use.
+  aarch64-host-build:
+    needs: cross-aarch64
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master'}}
+    runs-on: windows-11-arm
+    name: MSYS cross-aarch64 (Windows ARM64 host)
+    permissions:
+      contents: write
+    steps:
+      - name: Gather Facts
+        id: facts
+        run : |
+          Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize -Wrap
+          Get-CIMInstance -Class Win32_Processor | Select-Object -Property Name
+          $BUILD_DRIVE = Split-Path $env:GITHUB_WORKSPACE -Qualifier
+          echo "drive=$BUILD_DRIVE" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: temp
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        env:
+          __SETUP_MSYS2_USE_STAGING: 'true'
+        with:
+          msystem: MSYS
+          install: git python base-devel ntldd
+          update: true
+          location: '${{ steps.facts.outputs.drive }}\S'
+
+      - name: Move Checkout
+        run: |
+          $path = "${{ steps.facts.outputs.drive }}\_"
+          If (Test-Path "$path") { rm -r -fo "$path" }
+          Move-Item -Path ".\temp" -Destination "$path"
+
+      - name: CI-Build
+        shell: msys2 {0}
+        run: |
+          cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          export MSYS2_ARM64_CROSS=1 CI_AARCH64_HOST_ONLY=1; unset CI_BASE_REF
+          ./.ci/ci-build.sh
+
+      - name: "Upload binaries"
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MSYS-cross-aarch64-host-packages
+          path: ${{ steps.facts.outputs.drive }}/_/artifacts/*.pkg.tar.*
+          if-no-files-found: ignore
+
+      - name: Update the aarch64 repository
+        if: ${{ github.event_name == 'push' && github.ref == env.CI_AARCH64_PUBLISH_REF }}
+        shell: msys2 {0}
+        run: |
+          cd "$(cygpath '${{ steps.facts.outputs.drive }}/_')"
+          ./.ci/aarch64-repo-update.sh artifacts ../repo-upload "${CI_AARCH64_REPO_URL}"
+
+      - name: Upload to the aarch64 repository
+        if: ${{ github.event_name == 'push' && github.ref == env.CI_AARCH64_PUBLISH_REF }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "${{ steps.facts.outputs.drive }}/repo-upload"
+          # Packages first, so the databases never name a missing file.
+          foreach ($pattern in '*.pkg.tar.zst', '*.db*') {
+            $files = @(Get-ChildItem -Path $dir -Filter $pattern | ForEach-Object FullName)
+            if ($files.Count -gt 0) {
+              gh release upload $env:CI_AARCH64_REPO_TAG @files --clobber --repo '${{ github.repository }}'
+              if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+          }
+
+  # Fork testing only: installs the aarch64 repository on the self-hosted
+  # Windows ARM64 runner and runs smoke tests natively.  Only after pushes to
+  # CI_AARCH64_PUBLISH_REF, never for pull requests (the runner is a real
+  # machine).  Shares the runner's concurrency group with arm64-selfhosted.
+  aarch64-native-check:
+    needs: [cross-aarch64, aarch64-host-build]
+    # (job-level if: has no env context; keep in step with CI_AARCH64_PUBLISH_REF)
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/ci-v14' && 1 == 1 }}
+    runs-on: [self-hosted, msys2-arm64]
+    timeout-minutes: 90
+    concurrency:
+      group: arm64-selfhosted
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    name: aarch64 native check (Windows ARM64)
+    defaults:
+      run:
+        shell: C:\ci-msys64\usr\bin\bash.exe --login -eo pipefail {0}
+    env:
+      MSYSTEM: MSYS
+      CHERE_INVOKING: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install the repository and run the smoke tests
+        run: bash .ci/aarch64-repo-native-check.sh /c/ci-state/aarch64-repo-v14-check "${CI_AARCH64_REPO_URL}"
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: aarch64-native-check
+          path: |
+            C:\ci-state\aarch64-repo-v14-check\check-results.txt
+            C:\ci-state\aarch64-repo-v14-check\pe.txt
+            C:\ci-state\aarch64-repo-v14-check\install.log
           if-no-files-found: ignore
 
   package-grokker:
