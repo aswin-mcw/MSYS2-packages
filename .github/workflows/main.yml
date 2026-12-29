@@ -15,7 +15,7 @@ on:
 # The x86_64 job (build) builds only the packages above CI_BASE_REF and runs
 # alongside them.
 env:
-  CI_BASE_REF: c00c1734b3a33e23c4a5ce59f540d4f4565dffa0
+  CI_BASE_REF: e6fe0057db3695093eee988b6fa5d7e69db9a020
   CI_AARCH64_REPO_TAG: aarch64-repo-v14
   CI_AARCH64_REPO_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/aarch64-repo-v14
   CI_AARCH64_PUBLISH_REF: refs/heads/ci-v14
