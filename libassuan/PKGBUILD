@@ -3,7 +3,7 @@
 pkgbase=libassuan
 pkgname=('libassuan' 'libassuan-devel')
 pkgver=3.0.2
-pkgrel=1
+pkgrel=2
 pkgdesc="A IPC library used by some GnuPG related software"
 arch=('i686' 'x86_64')
 url="https://gnupg.org/related_software/libassuan"
