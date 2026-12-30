@@ -29,7 +29,8 @@ makedepends=(
   'ncurses-devel'
 )
 backup=('etc/nanorc')
-source=(https://www.nano-editor.org/dist/v9/${pkgname}-${pkgver}.tar.xz{,.asc})
+source=("${pkgname}-${pkgver}.tar.xz::https://ftpmirror.gnu.org/nano/${pkgname}-${pkgver}.tar.xz"
+        "${pkgname}-${pkgver}.tar.xz.asc::https://ftpmirror.gnu.org/nano/${pkgname}-${pkgver}.tar.xz.sig")
 sha256sums=('f3b688f50d7458cd6cfcea1200a8dad7405fe92da7036200eb7ecf42480c99be'
             'SKIP')
 validpgpkeys=(
