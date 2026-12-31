@@ -27,6 +27,9 @@ def get_toplevel() -> str:
 
 
 def get_base_ref() -> str:
+    # Fork testing: compare against a fixed commit instead of master.
+    if os.environ.get("CI_BASE_REF"):
+        return os.environ["CI_BASE_REF"]
     for ref in ("upstream/master", "origin/master", "master"):
         res = subprocess.run(
             ("git", "rev-parse", "--verify", "--quiet", ref),
